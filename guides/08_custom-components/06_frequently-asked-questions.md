@@ -2,7 +2,7 @@
 
 ## What do I need to install before using Custom Components?
 
-Before using Custom Components, make sure you have Python 3.10+, Node.js v18+, npm 9+, and Gradio 4.0+ (preferably Gradio 5.0+) installed.
+Before using Custom Components, make sure you have Python 3.10+, Node.js v18+, npm 9+, and Gradio 6.0+ installed.
 
 ## Are custom components compatible between Gradio 4.0 and 5.0?
 
@@ -10,6 +10,23 @@ Custom components built with Gradio 5.0 should be compatible with Gradio 4.0. If
 1. Update the `@gradio/preview` package. `cd` into the `frontend` directory and run `npm update`.
 2.  Modify the `dependencies` key in `pyproject.toml` to pin the maximum allowed Gradio version at version 5, e.g. `dependencies = ["gradio>=4.0,<6.0"]`.
 3. Run the build and publish commands
+
+## Are custom components compatible between Gradio 5 and 6?
+
+No. Gradio 6 runs on Svelte 5, so a component built for Gradio 5 does not load in a Gradio 6 app: the page stays on its loading screen and the browser console shows
+
+```
+TypeError: Cannot destructure property 'SvelteComponent' of 'window.__gradio__svelte__internal' as it is undefined.
+```
+
+To migrate a component to Gradio 6:
+
+1. Update the frontend dependencies. The quickest way to get matching versions is to create a throwaway component with `gradio cc create MyComponent --template <closest template>` and copy the `@gradio/*`, `svelte` and `@gradio/preview` versions from its `frontend/package.json`. Then run `npm install` in your `frontend` directory.
+2. Copy the generated `frontend/tsconfig.json` too, if your component has none. It sets `verbatimModuleSyntax`, without which TypeScript drops imports that are only used in the markup, and the built component fails with errors such as `ReferenceError: Block is not defined`.
+3. Port `Index.svelte` to the props-based API described in [the frontend guide](./frontend#the-index-svelte-file): read your props through `const gradio = new Gradio(props)` instead of `export let`, using `gradio.shared` for the props every component has and `gradio.props` for your own. The other `.svelte` files can keep their Svelte 4 syntax: they compile in Svelte 5's legacy mode.
+4. Check the props of the Gradio components you use. Several now take callback props instead of events, e.g. `StatusTracker` takes `on_clear_status` and `BaseTextbox` takes `onsubmit`.
+5. Modify the `dependencies` key in `pyproject.toml` to require Gradio 6, e.g. `dependencies = ["gradio>=6.0,<7.0"]`.
+6. Run the build and publish commands.
 
 ## What templates can I use to create my custom component?
 Run `gradio cc show` to see the list of built-in templates.

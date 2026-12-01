@@ -24,88 +24,93 @@ If you want to export any additional modules, remember to modify the `package.js
 
 ## The Index.svelte file
 
-Your component should expose the following props that will be passed down from the parent Gradio application.
+Since Gradio 6, components are written in Svelte 5 with [runes](https://svelte.dev/docs/svelte/what-are-runes). The parent Gradio app passes all of your component's data in a single props object. Wrap it in the `Gradio` class from `@gradio/utils`, which splits it into two parts and keeps both up to date:
+
+* `gradio.shared`: the props every component gets, set from the Python `Component` base class. The ones you will use most are:
+    * `elem_id` and `elem_classes`, which allow Gradio app developers to target your component with custom CSS and JavaScript from the Python `Blocks` class.
+    * `scale` and `min_width`, which allow Gradio app developers to control how much space your component takes up in the UI.
+    * `visible`, `label`, `show_label` and `container`.
+    * `interactive`, which tells your component whether the interactive or the static version should be displayed.
+    * `loading_status`, which is used to display a loading status over the component when it is the output of an event.
+    * `root`, `client` and `autoscroll`, the application-level configuration.
+* `gradio.props`: the props specific to your component, i.e. `value` and the arguments your Python class passes to the frontend.
+
+The `gradio` object is also how you translate strings (`gradio.i18n`) and dispatch events (`gradio.dispatch`). Its two type parameters are your component's events and its props:
 
 ```typescript
-import type { LoadingStatus } from "@gradio/statustracker";
-import type { Gradio } from "@gradio/utils";
+interface MyComponentEvents {
+    change: never;
+    submit: never;
+    clear_status: LoadingStatus;
+}
 
-export let gradio: Gradio<{
-    event_1: never;
-    event_2: never;
-}>;
-
-export let elem_id = "";
-export let elem_classes: string[] = [];
-export let scale: number | null = null;
-export let min_width: number | undefined = undefined;
-export let loading_status: LoadingStatus | undefined = undefined;
-export let mode: "static" | "interactive";
+interface MyComponentProps {
+    value: string;
+    placeholder: string;
+}
 ```
-
-* `elem_id` and `elem_classes` allow Gradio app developers to target your component with custom CSS and JavaScript from the Python `Blocks` class.
-
-* `scale` and `min_width` allow Gradio app developers to control how much space your component takes up in the UI.
-
-* `loading_status` is used to display a loading status over the component when it is the output of an event.
-
-* `mode` is how the parent Gradio app tells your component whether the `interactive` or `static` version should be displayed.
-
-* `gradio`: The `gradio` object is created by the parent Gradio app. It stores some application-level configuration that will be useful in your component, like internationalization. You must use it to dispatch events from your component.
 
 A minimal `Index.svelte` file would look like:
 
 ```svelte
 <script lang="ts">
-	import type { LoadingStatus } from "@gradio/statustracker";
+    import { Gradio } from "@gradio/utils";
     import { Block } from "@gradio/atoms";
-	import { StatusTracker } from "@gradio/statustracker";
-	import type { Gradio } from "@gradio/utils";
+    import { StatusTracker } from "@gradio/statustracker";
+    import type { LoadingStatus } from "@gradio/statustracker";
 
-	export let gradio: Gradio<{
-		event_1: never;
-		event_2: never;
-	}>;
+    interface MyComponentEvents {
+        change: never;
+        clear_status: LoadingStatus;
+    }
 
-    export let value = "";
-	export let elem_id = "";
-	export let elem_classes: string[] = [];
-	export let scale: number | null = null;
-	export let min_width: number | undefined = undefined;
-	export let loading_status: LoadingStatus | undefined = undefined;
-    export let mode: "static" | "interactive";
+    interface MyComponentProps {
+        value: string;
+    }
+
+    const props = $props();
+    const gradio = new Gradio<MyComponentEvents, MyComponentProps>(props);
+
+    // dispatch a "change" event whenever the value changes,
+    // whether the user or the backend changed it
+    let old_value = $state(gradio.props.value);
+    $effect(() => {
+        if (old_value != gradio.props.value) {
+            old_value = gradio.props.value;
+            gradio.dispatch("change");
+        }
+    });
 </script>
 
 <Block
-	visible={true}
-	{elem_id}
-	{elem_classes}
-	{scale}
-	{min_width}
-	allow_overflow={false}
-	padding={true}
+    visible={gradio.shared.visible}
+    elem_id={gradio.shared.elem_id}
+    elem_classes={gradio.shared.elem_classes}
+    scale={gradio.shared.scale}
+    min_width={gradio.shared.min_width}
+    allow_overflow={false}
+    padding={true}
 >
-	{#if loading_status}
-		<StatusTracker
-			autoscroll={gradio.autoscroll}
-			i18n={gradio.i18n}
-			{...loading_status}
-		/>
-	{/if}
-    <p>{value}</p>
+    {#if gradio.shared.loading_status}
+        <StatusTracker
+            autoscroll={gradio.shared.autoscroll}
+            i18n={gradio.i18n}
+            {...gradio.shared.loading_status}
+            on_clear_status={() =>
+                gradio.dispatch("clear_status", gradio.shared.loading_status)}
+        />
+    {/if}
+    <p>{gradio.props.value}</p>
 </Block>
 ```
 
+To update a prop from the frontend, assign to it, or bind to it: `bind:value={gradio.props.value}`. The second argument to the `Gradio` constructor is an optional object of default values for props the backend may leave unset, e.g. `new Gradio(props, { placeholder: "" })`.
+
+Tip: Components written for Gradio 5 (`export let gradio`, `export let value`, ...) do not load in Gradio 6. See the [FAQ](./frequently-asked-questions#are-custom-components-compatible-between-gradio-5-and-6) for how to migrate them.
+
 ## The Example.svelte file
 
-The `Example.svelte` file should expose the following props:
-
-```typescript
-    export let value: string;
-    export let type: "gallery" | "table";
-    export let selected = false;
-    export let index: number;
-```
+The `Example.svelte` file receives its props directly, not through the `Gradio` class:
 
 * `value`: The example value that should be displayed.
 
@@ -121,23 +126,29 @@ This is the `Example.svelte` file for the code `Radio` component:
 
 ```svelte
 <script lang="ts">
-	export let value: string;
-	export let type: "gallery" | "table";
-	export let selected = false;
+    let {
+        value,
+        type,
+        selected = false
+    }: {
+        value: string | null;
+        type: "gallery" | "table";
+        selected?: boolean;
+    } = $props();
 </script>
 
 <div
-	class:table={type === "table"}
-	class:gallery={type === "gallery"}
-	class:selected
+    class:table={type === "table"}
+    class:gallery={type === "gallery"}
+    class:selected
 >
-	{value}
+    {value}
 </div>
 
 <style>
-	.gallery {
-		padding: var(--size-1) var(--size-2);
-	}
+    .gallery {
+        padding: var(--size-1) var(--size-2);
+    }
 </style>
 ```
 
